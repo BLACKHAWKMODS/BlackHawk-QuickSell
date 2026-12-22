@@ -1,8 +1,8 @@
-# QuickSell — SPT 4.1.x
+# QuickSell — SPT 5.0.0
 
 **Fast trader and flea selling for SPT, with price tooltips, multi-select support, safe flea pricing, and low-overhead caching.**
 
-This is an SPT 4.1.x port and continuation of the original QuickSell mod.
+This is the SPT 5.0.0 port and continuation of the original QuickSell mod. The client now targets IL2CPP, BepInXDX (BepInEx 6), and .NET 10.
 
 - **Original mod:** [TadMaj](https://github.com/TadMaj/Tarkov-QuickSell)
 - **Multiselect interop:** Tyfon (UI Fixes)
@@ -138,7 +138,7 @@ When upgrading from v4.0.0, delete:
 
 All client code is now packaged into `QuickSell.dll`.
 
-**Supported SPT:** 4.1.3–4.1.x.
+**Supported SPT:** 5.0.0 (EFT 1.3.5.1.48982). This build is not compatible with SPT 4.1.x.
 
 **Optional:** UI Fixes 6.0.0+ for multi-select selling.
 
@@ -250,7 +250,7 @@ QuickSell does not permanently modify your profile.
 
 ## Changelog
 
-Version-specific changes are kept in `docs/changelog/`.
+Version-specific changes are kept in `docs/changelog/`. See [v5.0.0](docs/changelog/v5.0.0.md) for the SPT 5 port notes.
 
 The README describes the **complete current feature set**, not only the latest release.
 
