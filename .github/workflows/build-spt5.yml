@@ -1,0 +1,42 @@
+name: Build QuickSell for SPT 5.0
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - port/spt-5.0.0
+    paths:
+      - "Tarkov-QuickSell/**"
+      - "QuickSell-Server/**"
+      - "tools/TestFixes/**"
+      - "tools/Patcher/**"
+      - "nuget.config"
+      - "build-spt5.ps1"
+      - ".github/workflows/build-spt5.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build and package SPT 5.0
+        shell: pwsh
+        run: .\build-spt5.ps1
+
+      - name: Upload SPT 5 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickSell-spt-5.0.0
+          path: dist/QuickSell-spt-5.0.0.zip
+          if-no-files-found: error
