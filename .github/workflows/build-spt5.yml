@@ -2,17 +2,6 @@ name: Build QuickSell for SPT 5.0
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - port/spt-5.0.0
-    paths:
-      - "Tarkov-QuickSell/**"
-      - "QuickSell-Server/**"
-      - "tools/TestFixes/**"
-      - "tools/Patcher/**"
-      - "nuget.config"
-      - "build-spt5.ps1"
-      - ".github/workflows/build-spt5.yml"
 
 permissions:
   contents: read
@@ -32,7 +21,7 @@ jobs:
 
       - name: Build and package SPT 5.0
         shell: pwsh
-        run: .\build-spt5.ps1
+        run: .\\build-spt5.ps1
 
       - name: Upload SPT 5 package
         uses: actions/upload-artifact@v4
