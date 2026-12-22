@@ -1,5 +1,5 @@
 using BepInEx;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
@@ -133,7 +133,7 @@ namespace UIFixesInterop
             string matchedId = null;
             foreach (var id in PluginIds)
             {
-                if (Chainloader.PluginInfos.TryGetValue(id, out pluginInfo) && pluginInfo != null)
+                if (IL2CPPChainloader.Instance.Plugins.TryGetValue(id, out pluginInfo) && pluginInfo != null)
                 {
                     matchedId = id;
                     break;
