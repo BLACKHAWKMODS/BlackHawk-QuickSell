@@ -129,18 +129,12 @@ namespace UIFixesInterop
         {
             if (UIFixesLoaded.HasValue) return UIFixesLoaded.Value;
 
-            PluginInfo pluginInfo = null;
-            string matchedId = null;
-            foreach (var id in PluginIds)
-            {
-                if (IL2CPPChainloader.Instance.Plugins.TryGetValue(id, out pluginInfo) && pluginInfo != null)
-                {
-                    matchedId = id;
-                    break;
-                }
-            }
+            var matchedPlugin = IL2CPPChainloader.Instance.Plugins
+                .FirstOrDefault(plugin => PluginIds.Contains(plugin.Key));
+            var pluginInfo = matchedPlugin.Value;
+            var matchedId = matchedPlugin.Key;
 
-            if (matchedId == null)
+            if (pluginInfo == null)
             {
                 UIFixesLoaded = false;
                 QuickSell.Plugin.LogSource?.LogInfo(
