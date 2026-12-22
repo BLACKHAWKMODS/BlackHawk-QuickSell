@@ -1,8 +1,8 @@
 ﻿using BepInEx;
-using BepInEx.Bootstrap;
+using BepInEx.Unity.IL2CPP;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
 using QuickSell.Patches;
 using System;
 using System.Collections.Generic;
@@ -12,14 +12,15 @@ using UnityEngine;
 
 namespace QuickSell
 {
-    [BepInPlugin("com.blackhawk.quicksell", "BlackHawk-QuickSell", "4.3.0")]
+    [BepInPlugin("com.blackhawk.quicksell", "BlackHawk-QuickSell", "5.0.0")]
     // UI Fixes 6.0 (SPT 4.1) changed its GUID from "Tyfon.UIFixes" to "com.tyfon.uifixes".
     // Both are declared so load order is correct against either version.
     // Only the current GUID is declared. The legacy "Tyfon.UIFixes" was kept for a while for
     // backwards compatibility, but UI Fixes now warns in the log about mods still depending on it,
     // and any 4.1-era build is 6.0 or newer regardless.
+    [BepInDependency("com.sptushonka.core")]
     [BepInDependency("com.tyfon.uifixes", BepInDependency.DependencyFlags.SoftDependency)]
-    public class Plugin : BaseUnityPlugin
+    public class Plugin : BasePlugin
     {
         // Sections are numbered because the configuration manager sorts them alphabetically;
         // without the prefix they would appear in an arbitrary order.
@@ -115,20 +116,20 @@ namespace QuickSell
 
         public static bool UIFixesDetected =>
             UIFixesPluginIds.Any(id =>
-                Chainloader.PluginInfos.TryGetValue(id, out var pluginInfo) &&
+                IL2CPPChainloader.Instance.Plugins.TryGetValue(id, out var pluginInfo) &&
                 pluginInfo?.Metadata?.Version >= UIFixesMinimumVersion);
 
         // ------------------------------------------------------------------ startup
 
-        private void Awake()
+        public override void Load()
         {
-            LogSource = Logger;
+            LogSource = Log;
 
             // A Fika headless client has no player and no UI. Running here would achieve nothing
             // and would add another client fetching the price table at startup.
             if (ModEnvironment.IsHeadlessClient)
             {
-                Logger.LogInfo("QuickSell: headless client detected, plugin disabled.");
+                Log.LogInfo("QuickSell: headless client detected, plugin disabled.");
                 return;
             }
 
@@ -505,40 +506,51 @@ namespace QuickSell
                 if (string.IsNullOrEmpty(modPath)) return;
 
                 var configPath = Path.Combine(modPath, "config.json");
-                if (!File.Exists(configPath)) return;   // defaults are fine; the file is optional
+                if (!File.Exists(configPath)) return;
 
-                var config = JObject.Parse(File.ReadAllText(configPath));
+                using var document = JsonDocument.Parse(File.ReadAllText(configPath));
+                var config = document.RootElement;
 
-                if (config.ContainsKey("BestTradeColor"))
-                    BestTradeColor = ((string)config["BestTradeColor"]).TrimStart('#');
-
-                // Wrong-length arrays are rejected rather than partially applied: a four-entry
-                // threshold list would silently mis-tier everything above it.
-                if (config.ContainsKey("PriceTierThresholds"))
+                if (config.TryGetProperty("BestTradeColor", out var bestTradeColor) &&
+                    bestTradeColor.ValueKind == JsonValueKind.String)
                 {
-                    var v = config["PriceTierThresholds"].ToObject<double[]>();
-                    if (v?.Length == 5) PriceTierThresholds = v;
-                    else Logger.LogWarning("QuickSell: PriceTierThresholds needs exactly 5 values; using defaults.");
+                    BestTradeColor = (bestTradeColor.GetString() ?? "FFFFFF").TrimStart('#');
                 }
 
-                if (config.ContainsKey("AmmoTierThresholds"))
+                if (config.TryGetProperty("PriceTierThresholds", out var priceThresholds))
                 {
-                    var v = config["AmmoTierThresholds"].ToObject<double[]>();
-                    if (v?.Length == 5) AmmoTierThresholds = v;
-                    else Logger.LogWarning("QuickSell: AmmoTierThresholds needs exactly 5 values; using defaults.");
+                    var values = priceThresholds.ValueKind == JsonValueKind.Array
+                        ? priceThresholds.EnumerateArray().Select(value => value.GetDouble()).ToArray()
+                        : Array.Empty<double>();
+                    if (values.Length == 5) PriceTierThresholds = values;
+                    else Log.LogWarning("QuickSell: PriceTierThresholds needs exactly 5 values; using defaults.");
                 }
 
-                if (config.ContainsKey("TierColors"))
+                if (config.TryGetProperty("AmmoTierThresholds", out var ammoThresholds))
                 {
-                    var v = config["TierColors"].ToObject<string[]>();
-                    if (v?.Length == 6) TierColorHexes = v.Select(c => c.TrimStart('#')).ToArray();
-                    else Logger.LogWarning("QuickSell: TierColors needs exactly 6 values; using defaults.");
+                    var values = ammoThresholds.ValueKind == JsonValueKind.Array
+                        ? ammoThresholds.EnumerateArray().Select(value => value.GetDouble()).ToArray()
+                        : Array.Empty<double>();
+                    if (values.Length == 5) AmmoTierThresholds = values;
+                    else Log.LogWarning("QuickSell: AmmoTierThresholds needs exactly 5 values; using defaults.");
+                }
+
+                if (config.TryGetProperty("TierColors", out var tierColors))
+                {
+                    var values = tierColors.ValueKind == JsonValueKind.Array
+                        ? tierColors.EnumerateArray()
+                            .Select(value => (value.GetString() ?? string.Empty).TrimStart('#'))
+                            .ToArray()
+                        : Array.Empty<string>();
+                    if (values.Length == 6) TierColorHexes = values;
+                    else Log.LogWarning("QuickSell: TierColors needs exactly 6 values; using defaults.");
                 }
             }
-            catch (Exception e)
+            catch (Exception ex)
             {
-                Logger.LogError($"QuickSell: could not read config.json, using default colors: {e.Message}");
+                Log.LogError($"QuickSell: could not read config.json, using default colors: {ex.Message}");
             }
         }
+
     }
 }
