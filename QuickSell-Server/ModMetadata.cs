@@ -20,11 +20,11 @@ namespace BlackHawk.QuickSell.Server
         public string ModGuid { get; init; } = "com.blackhawk.quicksell";
         public string Name { get; init; } = "QuickSell";
         public string Author { get; init; } = "BlackHawk";
-        public Version Version { get; init; } = new("4.3.0");
+        public Version Version { get; init; } = new("5.0.0");
 
         // Pinned to 4.1.3 and above within 4.1. The server refuses to load a mod built against a
         // different core version, so this should track what it was actually built and tested on.
-        public Range SptVersion { get; init; } = new(">=4.1.3 <4.2.0");
+        public Range SptVersion { get; init; } = new(">=5.0.0 <5.1.0");
 
         public string License { get; init; } = "MIT";
         public string Url { get; init; } = "https://github.com/TadMaj/Tarkov-QuickSell";
