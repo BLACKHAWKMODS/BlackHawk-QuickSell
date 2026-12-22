@@ -7,7 +7,7 @@ namespace BlackHawk.QuickSell.Server
     /// <summary>
     /// Mod identity.
     ///
-    /// IModMetadata is an INTERFACE in 4.1 (it was the abstract record AbstractModMetadata in 4.0),
+    /// IModMetadata remains an interface in SPT 5.0 (it was the abstract record AbstractModMetadata in 4.0),
     /// so every member has to be implemented here and none of them are overrides. IsBundleMod is
     /// gone - the server looks for a bundles.json in the mod folder instead of trusting a flag.
     ///
@@ -22,7 +22,7 @@ namespace BlackHawk.QuickSell.Server
         public string Author { get; init; } = "BlackHawk";
         public Version Version { get; init; } = new("5.0.0");
 
-        // Pinned to 4.1.3 and above within 4.1. The server refuses to load a mod built against a
+        // Pinned to the SPT 5.0 release line. The server refuses to load a mod built against a
         // different core version, so this should track what it was actually built and tested on.
         public Range SptVersion { get; init; } = new(">=5.0.0 <5.1.0");
 
