@@ -41,7 +41,7 @@ namespace QuickSell.Patches
             {
                 if (_isHeadless.HasValue) return _isHeadless.Value;
 
-                _isHeadless = BepInEx.Bootstrap.Chainloader.PluginInfos.Keys
+                _isHeadless = BepInEx.Unity.IL2CPP.IL2CPPChainloader.Instance.Plugins.Keys
                     .Any(guid => guid.IndexOf("headless", StringComparison.OrdinalIgnoreCase) >= 0);
 
                 if (_isHeadless.Value)
