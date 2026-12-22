@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+﻿using System.Text.Json;
 using SPTushonka.Common.Http;
 using System;
 using System.Collections.Generic;
@@ -53,7 +53,7 @@ namespace QuickSell.Patches
                         return;
                     }
 
-                    var prices = JsonConvert.DeserializeObject<Dictionary<string, double>>(json);
+                    var prices = JsonSerializer.Deserialize<Dictionary<string, double>>(json);
 
                     if (prices == null || prices.Count == 0)
                     {
