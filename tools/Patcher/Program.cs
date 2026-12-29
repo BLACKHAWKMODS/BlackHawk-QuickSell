@@ -35,7 +35,7 @@ internal static class Program
             return method;
         }
 
-        PatchAwake(module, ImportHelper("Initialize"));
+        PatchLoad(module, ImportHelper("Initialize"));
         PatchTooltipGuard(module, ImportHelper("ShouldSkipTooltip"), ImportHelper("InvalidateTooltipIfContentsChanged"));
         PatchFleaSaleToggle(module, ImportHelper("AllowFleaSales"), ImportHelper("ShouldShowFleaEntry"));
         PatchRefreshHotkey(module, ImportHelper("TryRefreshFleaPricesHotkey"));
@@ -146,23 +146,23 @@ internal static class Program
         return null;
     }
 
-    private static void PatchAwake(ModuleDefinition module, MethodReference init)
+    private static void PatchLoad(ModuleDefinition module, MethodReference init)
     {
         var type = FindType(module, "QuickSell.Plugin");
-        var method = type.Methods.Single(m => m.Name == "Awake" && !m.HasParameters);
+        var method = type.Methods.Single(m => m.Name == "Load" && !m.HasParameters);
         var call = method.Body.Instructions.FirstOrDefault(i =>
             (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) &&
             i.Operand is MethodReference mr &&
             mr.Name == "BindSellingSettings");
 
-        if (call == null) throw new InvalidOperationException("BindSellingSettings call not found in Plugin.Awake");
+        if (call == null) throw new InvalidOperationException("BindSellingSettings call not found in Plugin.Load");
 
         var il = method.Body.GetILProcessor();
-        var next = call.Next ?? throw new InvalidOperationException("Awake insertion point missing");
+        var next = call.Next ?? throw new InvalidOperationException("Load insertion point missing");
         il.InsertBefore(next, il.Create(OpCodes.Ldarg_0));
         il.InsertBefore(next, il.Create(OpCodes.Call, init));
         method.Body.MaxStackSize = Math.Max(method.Body.MaxStackSize, 2);
-        Console.WriteLine("Patched F12 sound setting initialization.");
+        Console.WriteLine("Patched F12 sound setting initialization into BepInEx 6 Plugin.Load.");
     }
 
     private static void PatchTooltipGuard(ModuleDefinition module, MethodReference shouldSkip, MethodReference invalidateChanged)
@@ -226,20 +226,19 @@ internal static class Program
 
     private static void PatchGlobalFleaBlockInstaller(ModuleDefinition module, MethodReference install)
     {
+        // BasePlugin is not a MonoBehaviour in BepInEx 6. QuickSellRunner.Update calls
+        // this placeholder once per frame, allowing the installer to wait for the session.
         var plugin = FindType(module, "QuickSell.Plugin");
-        if (plugin.Methods.Any(m => m.Name == "Update" && !m.HasParameters))
-            throw new InvalidOperationException("Plugin.Update already exists; do not overwrite its behavior");
+        var tick = plugin.Methods.Single(m =>
+            m.Name == "RunRuntimeChecks" && m.IsStatic && !m.HasParameters);
 
-        // Unity invokes Update on the BepInEx plugin after Awake. The installer does
-        // nothing once it has patched the live session's RagfairAddOffer method.
-        var update = new MethodDefinition("Update",
-            Mono.Cecil.MethodAttributes.Private | Mono.Cecil.MethodAttributes.HideBySig,
-            module.TypeSystem.Void);
-        plugin.Methods.Add(update);
-        var il = update.Body.GetILProcessor();
-        il.Append(il.Create(OpCodes.Call, install));
-        il.Append(il.Create(OpCodes.Ret));
-        Console.WriteLine("Installed global flea offer guard for the normal listing page.");
+        var il = tick.Body.GetILProcessor();
+        var returns = tick.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToList();
+        if (returns.Count != 1)
+            throw new InvalidOperationException("Expected one return in Plugin.RunRuntimeChecks");
+
+        il.InsertBefore(returns[0], il.Create(OpCodes.Call, install));
+        Console.WriteLine("Patched QuickSellRunner frame tick to install the global flea offer guard.");
     }
 
     private static void PatchTraderOffer(ModuleDefinition module, MethodReference getBestOffer)
