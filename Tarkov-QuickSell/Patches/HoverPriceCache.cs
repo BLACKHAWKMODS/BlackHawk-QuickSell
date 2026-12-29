@@ -8,7 +8,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
-using System.Threading.Tasks;
 
 namespace QuickSell.Patches
 {
@@ -116,37 +115,25 @@ namespace QuickSell.Patches
 
                 _mainThreadContext ??= SynchronizationContext.Current;
 
-                var traderLoadTask = TraderService.EnsureAllAssortmentsAsync(session);
+                // Subscribe before starting refreshes, because an assortment can complete quickly.
+                // SPT 5 returns an IL2CPP Task<IResult>; we use the trader's loading/completion
+                // events instead of attempting to bridge it to System.Threading.Tasks.Task.
                 SubscribeTraderEvents(session);
+                TraderService.EnsureAllAssortments(session);
 
                 if (_warmComplete)
                 {
                     // Any main-thread menu/inventory trigger can finish a deferred flea refresh.
-                    // Normally OnFleaPricesChanged posts the rebuild immediately, but this remains
-                    // the fallback for startup timing where no Unity SynchronizationContext existed.
                     if (_fleaRebuildRequested)
                         RebuildFleaTotals(trigger);
                     return;
                 }
 
                 _warmRequested = true;
+                _traderPriceDataReady = !TraderService.AssortmentsLoading(session);
 
-                if (traderLoadTask == null || traderLoadTask.IsCompleted)
-                {
-                    _traderPriceDataReady = true;
+                if (_traderPriceDataReady)
                     TryWarmNow(trigger);
-                    return;
-                }
-
-                // RefreshAssortment is asynchronous. Do not poll it from Update and do not build
-                // prices on hover. Wait once, then post the precompute back to Unity's main thread.
-                var generation = ++_warmGeneration;
-                var expectedSession = session;
-                traderLoadTask.ContinueWith(
-                    _ => PostTraderReady(expectedSession, generation),
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
             }
             catch (Exception ex)
             {
@@ -240,9 +227,12 @@ namespace QuickSell.Patches
         private static void OnTraderAssortmentChanged()
         {
             if (_session == null) return;
-            _traderPriceDataReady = true;
+
+            // Multiple traders may refresh in parallel. Do not warm until every one has finished.
+            _traderPriceDataReady = !TraderService.AssortmentsLoading(_session);
             _warmRequested = true;
-            TryWarmNow("assortment-changed");
+            if (_traderPriceDataReady)
+                TryWarmNow("assortment-changed");
         }
 
         private static void OnTraderPricingChanged()
