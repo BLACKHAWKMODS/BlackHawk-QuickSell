@@ -161,9 +161,11 @@ namespace QuickSell
             AddComponent<QuickSellRunner>();
         }
 
-        // The build patcher injects the runtime safety checks into this method.
+        // The build patcher injects runtime safety checks into this method. The Unity runner
+        // also uses this once-per-frame hook to resume trader sales after async assortments load.
         internal static void RunRuntimeChecks()
         {
+            TraderService.ProcessPendingSales();
         }
 
         private void BindSellingSettings()
