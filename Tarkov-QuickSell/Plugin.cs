@@ -14,11 +14,7 @@ using UnityEngine;
 namespace QuickSell
 {
     [BepInPlugin("com.blackhawk.quicksell", "BlackHawk-QuickSell", "5.0.0")]
-    // UI Fixes 6.0 (SPT 4.1) changed its GUID from "Tyfon.UIFixes" to "com.tyfon.uifixes".
-    // Both are declared so load order is correct against either version.
-    // Only the current GUID is declared. The legacy "Tyfon.UIFixes" was kept for a while for
-    // backwards compatibility, but UI Fixes now warns in the log about mods still depending on it,
-    // and any 4.1-era build is 6.0 or newer regardless.
+    // UI Fixes is an optional dependency. SPT 5 UI Fixes 7.x uses the com.tyfon.uifixes GUID.
     [BepInDependency("com.sptushonka.core")]
     [BepInDependency("com.tyfon.uifixes", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
@@ -31,8 +27,7 @@ namespace QuickSell
         private const string SectionSounds = "4. Sounds";
         private const string SectionDebug = "9. Debug";
 
-        private static readonly Version UIFixesMinimumVersion = new(2, 5);
-        private static readonly string[] UIFixesPluginIds = { "com.tyfon.uifixes", "Tyfon.UIFixes" };
+        private static readonly SemanticVersioning.Version UIFixesMinimumVersion = new(7, 0, 0);
 
         public static ManualLogSource LogSource;
 
@@ -116,9 +111,9 @@ namespace QuickSell
         public static bool EnableUIFixesIntegration = false;
 
         public static bool UIFixesDetected =>
-            UIFixesPluginIds.Any(id =>
-                IL2CPPChainloader.Instance.Plugins.TryGetValue(id, out var pluginInfo) &&
-                pluginInfo?.Metadata?.Version >= UIFixesMinimumVersion);
+            IL2CPPChainloader.Instance.Plugins.TryGetValue("com.tyfon.uifixes", out var pluginInfo) &&
+            pluginInfo?.Metadata?.Version != null &&
+            pluginInfo.Metadata.Version.CompareTo(UIFixesMinimumVersion) >= 0;
 
         // ------------------------------------------------------------------ startup
 
