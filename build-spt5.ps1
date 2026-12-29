@@ -41,6 +41,7 @@ $PackageRoot = Join-Path $OutputDirectory "QuickSell-spt-5.0.0"
 $ClientPackage = Join-Path $PackageRoot "BepInEx\plugins\QuickSell"
 $ServerPackage = Join-Path $PackageRoot "SPT_Runtime\user\mods\QuickSell"
 $ZipPath = Join-Path $OutputDirectory "QuickSell-spt-5.0.0.zip"
+$BuildExitCode = 0
 
 try {
     Require-File $ClientProject "QuickSell client project"
@@ -100,8 +101,16 @@ catch {
     Write-Host ""
     Write-Host "BUILD FAILED" -ForegroundColor Red
     Write-Host $_.Exception.Message -ForegroundColor Red
+    $BuildExitCode = 1
 }
 finally {
-    Write-Host ""
-    Read-Host "Press ENTER to close this window"
+    # Keep a manually opened Windows console visible, but never pause a CI runner.
+    if (-not $env:GITHUB_ACTIONS) {
+        Write-Host ""
+        Read-Host "Press ENTER to close this window"
+    }
+}
+
+if ($BuildExitCode -ne 0) {
+    exit $BuildExitCode
 }
