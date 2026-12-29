@@ -79,9 +79,8 @@ namespace QuickSell.Patches
                 if (TextboxActive())
                     return;
 
-                // Skip while an item is being dragged. Was the private "itemContextClass" field in
-                // 4.0 (injected by Harmony as ___itemContextClass); now _dragItemContext, resolved
-                // by type so a rename degrades to a logged warning rather than a broken patch.
+                // Skip while an item is being dragged. SPT 5 can expose this context as either
+                // a field or property; Compat checks both shapes and safely returns null if absent.
                 if (Compat.Get<DragItemContext>(__instance, "_dragItemContext") != null)
                     return;
 
