@@ -41,10 +41,6 @@ namespace QuickSell.Patches
         {
             public Trader Trader;
             public string TraderId;
-            public SupplyData Supply;
-            public double CurrencyCourse;
-            public bool Ready;
-            public readonly Dictionary<string, bool> CanBuyTemplate = new(StringComparer.Ordinal);
         }
 
         private static readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
@@ -313,7 +309,7 @@ namespace QuickSell.Patches
                     if (!Entries.TryGetValue(currentId, out var total)) break;
                     AddSelfToTotal(total, self, +1, ReferenceEquals(current, node));
                     if (currentId == rootId) break;
-                    current = current.Parent?.Container?.ParentItem;
+                    current = GetParentItemSafely(current);
                 }
             }
 
@@ -389,37 +385,11 @@ namespace QuickSell.Patches
             for (int i = 0; i < traders.Length; i++)
             {
                 var trader = traders[i];
-                var context = new TraderPricingContext
+                contexts[i] = new TraderPricingContext
                 {
                     Trader = trader,
                     TraderId = trader?.Id.ToString() ?? string.Empty
                 };
-
-                try
-                {
-                    if (trader != null)
-                    {
-                        context.Supply = SupplyDataField?.GetValue(trader) as SupplyData;
-                        if (context.Supply != null)
-                        {
-                            var currencyId = (string)CurrencyUtil.GetCurrencyId(trader.Settings.Currency);
-                            if (!string.IsNullOrEmpty(currencyId) &&
-                                context.Supply.CurrencyCourses != null &&
-                                context.Supply.CurrencyCourses.TryGetValue(currencyId, out var course) &&
-                                course > 0)
-                            {
-                                context.CurrencyCourse = course;
-                                context.Ready = true;
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                    context.Ready = false;
-                }
-
-                contexts[i] = context;
             }
 
             return contexts;
@@ -428,40 +398,22 @@ namespace QuickSell.Patches
         private static int GetSingleItemTraderPrice(TraderPricingContext context, Item item, out bool complete)
         {
             complete = true;
+
+            var trader = context?.Trader;
+            if (trader == null || item == null) return 0;
+
+            // SPT 5 no longer exposes the old SupplyData field consistently. Use the same public
+            // price API as the actual QuickSell sale path so tooltip prices and sale decisions agree.
+            if (trader.AssortmentLoading)
+            {
+                complete = false;
+                return 0;
+            }
+
             try
             {
-                var trader = context?.Trader;
-                if (trader == null || item == null) return 0;
-
-                // If this trader still has no price source after the awaited refresh, it simply
-                // contributes no offer, matching v4.0.1's null GetUserItemPrice result.
-                if (!context.Ready || context.Supply == null || context.CurrencyCourse <= 0)
-                    return 0;
-
-                var templateId = item.TemplateId.ToString();
-                if (!context.CanBuyTemplate.TryGetValue(templateId, out var canBuy))
-                {
-                    canBuy = trader.Info.CanBuyItem(item.Template);
-                    context.CanBuyTemplate[templateId] = canBuy;
-                }
-
-                if (!canBuy) return 0;
-
-                double amount = PriceCalculator.CalculateBuyoutBasePriceForSingleItem(
-                    item,
-                    0,
-                    context.Supply,
-                    trader.Settings.BuyerUp);
-
-                if (amount <= 0) return 0;
-
-                amount /= context.CurrencyCourse;
-                amount = trader.Info.ApplyPriceModifier(amount);
-                amount = PriceCalculator.ApplyCustomPriceIfNeeded(item, amount);
-                if (amount <= 0) return 0;
-
-                var rounded = Convert.ToInt64(Math.Floor(amount));
-                return rounded <= 0 ? 0 : rounded >= int.MaxValue ? int.MaxValue : (int)rounded;
+                var price = trader.GetUserItemPrice(item);
+                return price == null ? 0 : Math.Max(0, price.Value.Amount);
             }
             catch
             {
@@ -670,7 +622,7 @@ namespace QuickSell.Patches
                         if (string.IsNullOrEmpty(currentId) || !seenParents.Add(currentId)) break;
                         if (!Entries.TryGetValue(currentId, out var total)) break;
                         AddSelfToTotal(total, self, +1, ReferenceEquals(current, node));
-                        current = current.Parent?.Container?.ParentItem;
+                        current = GetParentItemSafely(current);
                     }
                 }
 
@@ -724,7 +676,7 @@ namespace QuickSell.Patches
                 }
 
                 isRoot = false;
-                current = current.Parent?.Container?.ParentItem;
+                current = GetParentItemSafely(current);
             }
         }
 
@@ -749,7 +701,7 @@ namespace QuickSell.Patches
                     entry.TotalTrader[kvp.Key] = next <= 0 ? 0 : next >= int.MaxValue ? int.MaxValue : (int)next;
                 }
 
-                current = current.Parent?.Container?.ParentItem;
+                current = GetParentItemSafely(current);
             }
         }
 
@@ -858,7 +810,7 @@ namespace QuickSell.Patches
                         total.TotalFleaAsChild += self.SelfFleaAsChild;
                         if (!self.SelfFleaComplete) total.TotalFleaIncompleteCount++;
                         isRoot = false;
-                        current = current.Parent?.Container?.ParentItem;
+                        current = GetParentItemSafely(current);
                     }
                 }
 
@@ -873,6 +825,21 @@ namespace QuickSell.Patches
             {
                 if (Plugin.DebugLogging)
                     Plugin.DebugLog($"PRECOMPUTE flea-rebuild failed error={ex.Message}");
+            }
+        }
+
+        private static Item GetParentItemSafely(Item item)
+        {
+            try
+            {
+                return item?.Parent?.Container?.ParentItem;
+            }
+            catch
+            {
+                // IL2CPP throws when Parent is accessed for detached/root items instead of
+                // returning null. Stop this item's aggregation at that boundary, not the
+                // entire stash/flea-price rebuild.
+                return null;
             }
         }
 
