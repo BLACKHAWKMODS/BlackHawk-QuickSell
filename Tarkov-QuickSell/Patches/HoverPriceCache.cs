@@ -6,7 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 
 namespace QuickSell.Patches
@@ -44,10 +43,6 @@ namespace QuickSell.Patches
         }
 
         private static readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
-        private static readonly BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        private static readonly FieldInfo SupplyDataField = typeof(Trader)
-            .GetFields(AnyInstance)
-            .FirstOrDefault(f => typeof(SupplyData).IsAssignableFrom(f.FieldType));
 
         private static IEftSession _session;
         private static Trader[] _subscribedTraders = Array.Empty<Trader>();
