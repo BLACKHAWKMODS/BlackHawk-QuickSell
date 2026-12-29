@@ -63,7 +63,7 @@ namespace QuickSell.TestFixes
 
                 try
                 {
-                    var shortcutType = FindType("BepInEx.Configuration.KeyboardShortcut");
+                    var shortcutType = FindType("BepInEx.Unity.IL2CPP.Configuration.KeyboardShortcut");
                     var keyType = FindType("UnityEngine.KeyCode");
                     if (shortcutType != null && keyType != null)
                     {
@@ -142,10 +142,15 @@ namespace QuickSell.TestFixes
                         m.GetParameters()[0].ParameterType == typeof(MethodBase));
                 if (patch == null) return;
 
-                var targets = session.GetType()
+                // SPT 5 moved offer creation from the session to its RagFair instance.
+                // Patch RagFair.AddOffer so both the normal flea screen and QuickSell are covered.
+                var ragFair = GetValue(session, "RagFair");
+                if (ragFair == null) return;
+
+                var targets = ragFair.GetType()
                     .GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                    .Where(m => m.Name.EndsWith("RagfairAddOffer", StringComparison.OrdinalIgnoreCase) &&
-                        m.GetParameters().Any(p => typeof(Delegate).IsAssignableFrom(p.ParameterType)))
+                    .Where(m => string.Equals(m.Name, "AddOffer", StringComparison.OrdinalIgnoreCase) &&
+                        m.GetParameters().Length == 4)
                     .GroupBy(m => m.Module.ModuleVersionId + ":" + m.MetadataToken)
                     .Select(group => group.First())
                     .ToList();
@@ -156,12 +161,12 @@ namespace QuickSell.TestFixes
                 if (targets.Count > 0)
                 {
                     _globalFleaPatchInstalled = true;
-                    LogQuickSellInfo("Global flea listing guard installed on " + targets.Count + " session method(s).");
+                    LogQuickSellInfo("Global flea listing guard installed on " + targets.Count + " RagFair.AddOffer method(s).");
                 }
                 else if (!_globalFleaPatchWarningLogged)
                 {
                     _globalFleaPatchWarningLogged = true;
-                    LogQuickSellWarning("Could not find the game's RagfairAddOffer method; global flea blocking is unavailable.");
+                    LogQuickSellWarning("Could not find the SPT 5 RagFair.AddOffer method; global flea blocking is unavailable.");
                 }
             }
             catch (Exception ex)
@@ -170,25 +175,42 @@ namespace QuickSell.TestFixes
             }
         }
 
-        // The session method is shared by QuickSell and the normal flea listing page.
-        // Return a failed callback so the native screen can leave its waiting state.
+        // SPT 5 uses RagFair.AddOffer, whose completion callback is an IL2CPP Action.
+        // Invoking its zero-argument callback completes QuickSell's local inventory transaction
+        // as a failure, returning the item to its original address. Older result callbacks are
+        // still handled defensively in case another supported path reaches this prefix.
         public static bool BlockGlobalFleaOfferPrefix(object[] __args)
         {
             if (AllowFleaSales()) return true;
 
             try
             {
-                var callback = __args?.OfType<Delegate>().LastOrDefault();
-                var resultType = callback?.GetType().GetMethod("Invoke")?.GetParameters().FirstOrDefault()?.ParameterType;
-                if (resultType != null)
+                var callback = __args?.LastOrDefault(arg =>
+                    arg != null && arg.GetType().GetMethod("Invoke", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null);
+
+                var invoke = callback?.GetType().GetMethod(
+                    "Invoke",
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+                var callbackParameters = invoke?.GetParameters() ?? Array.Empty<ParameterInfo>();
+                if (callback != null && invoke != null && callbackParameters.Length == 0)
                 {
+                    invoke.Invoke(callback, null);
+                }
+                else if (callback != null && invoke != null && callbackParameters.Length == 1)
+                {
+                    var resultType = callbackParameters[0].ParameterType;
                     var failureType = AppDomain.CurrentDomain.GetAssemblies()
                         .SelectMany(GetLoadableTypes)
                         .FirstOrDefault(t => t.Name == "FailedResult" && resultType.IsAssignableFrom(t));
                     var failure = failureType?.GetConstructor(new[] { typeof(string), typeof(int) })
                         ?.Invoke(new object[] { "Flea selling is disabled in F12", 0 });
-                    if (failure != null) callback.DynamicInvoke(failure);
+                    if (failure != null) invoke.Invoke(callback, new[] { failure });
                     else LogQuickSellWarning("Flea offer blocked but a failed callback result was unavailable.");
+                }
+                else
+                {
+                    LogQuickSellWarning("Flea offer was blocked, but no compatible completion callback was found.");
                 }
 
                 var utils = QuickSellAssembly?.GetType("QuickSell.Patches.Utils", false);
