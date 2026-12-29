@@ -149,14 +149,16 @@ namespace QuickSell.Patches
 
             if (Plugin.EnableQuickSellFlea)
             {
-                Il2CppSystem.Action fleaAction = () => SellToFlea(item);
+                Action fleaActionManaged = () => SellToFlea(item);
+                Il2CppSystem.Action fleaAction = fleaActionManaged;
                 dynamicInteractions["QuickSell (Flea)"] = new DynamicContextInteraction(
                     "QuickSell (Flea)", "QuickSell (Flea)", fleaAction, MenuSprite, null, null);
             }
 
             if (Plugin.EnableQuickSellTraders)
             {
-                Il2CppSystem.Action traderAction = () => SellToTraders(item);
+                Action traderActionManaged = () => SellToTraders(item);
+                Il2CppSystem.Action traderAction = traderActionManaged;
                 dynamicInteractions["QuickSell (Trader)"] = new DynamicContextInteraction(
                     "QuickSell (Trader)", "QuickSell (Trader)", traderAction, MenuSprite, null, null);
             }
@@ -447,8 +449,7 @@ namespace QuickSell.Patches
 
                 parent.RaiseRemoveEvent(item, CommandStatus.Begin, itemController);
 
-                Il2CppSystem.Action nativeDone = null;
-                nativeDone = () =>
+                Action nativeDoneManaged = () =>
                 {
                     if (finished) return;
                     finished = true;
@@ -485,6 +486,8 @@ namespace QuickSell.Patches
                     }
                 };
 
+                Il2CppSystem.Action nativeDone = nativeDoneManaged;
+                RetainCallback(nativeDoneManaged);
                 RetainCallback(nativeDone);
                 var itemIds = new Il2CppStringArray(new[] { item.Id });
                 var requirements = new Il2CppReferenceArray<BarterTemplate>(new[] { requirement });
