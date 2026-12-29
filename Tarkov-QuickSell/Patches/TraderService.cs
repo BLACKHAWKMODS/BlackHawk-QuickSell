@@ -24,6 +24,8 @@ namespace QuickSell.Patches
         private const string LightkeeperTraderId = "638f541a29ffd1183d187f57";
 
         private static Trader[] _traders;
+        private static IEftSession _pendingSaleSession;
+        private static readonly Dictionary<string, Action> PendingSales = new(StringComparer.Ordinal);
 
         /// <summary>
         /// Which traders have had their assortment loaded.
@@ -44,6 +46,8 @@ namespace QuickSell.Patches
         {
             _traders = null;
             AssortmentLoaded.Clear();
+            PendingSales.Clear();
+            _pendingSaleSession = null;
         }
 
         /// <summary>
@@ -158,6 +162,61 @@ namespace QuickSell.Patches
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Queues a trader sale while SPT 5 is fetching trader assortments. The Unity runner calls
+        /// ProcessPendingSales each frame, but only does work while a sale is waiting.
+        /// Returns true when the caller should stop and let the queued callback retry the sale.
+        /// </summary>
+        public static bool QueueUntilAssortmentsReady(IEftSession session, Item item, Action action)
+        {
+            if (session == null || item == null || action == null || !AssortmentsLoading(session))
+                return false;
+
+            if (!ReferenceEquals(_pendingSaleSession, session))
+            {
+                PendingSales.Clear();
+                _pendingSaleSession = session;
+            }
+
+            var itemId = item.Id.ToString();
+            if (!PendingSales.ContainsKey(itemId))
+            {
+                PendingSales[itemId] = action;
+                Utils.SendNotification("Trader prices are still loading. QuickSell has queued the sale.");
+            }
+
+            return true;
+        }
+
+        /// <summary>Runs queued sales once all trader assortments have finished loading.</summary>
+        public static void ProcessPendingSales()
+        {
+            if (PendingSales.Count == 0) return;
+
+            var session = _pendingSaleSession;
+            if (session == null)
+            {
+                PendingSales.Clear();
+                _pendingSaleSession = null;
+                return;
+            }
+
+            if (AssortmentsLoading(session)) return;
+
+            var actions = PendingSales.Values.ToArray();
+            PendingSales.Clear();
+            _pendingSaleSession = null;
+
+            foreach (var action in actions)
+            {
+                try { action?.Invoke(); }
+                catch (Exception ex)
+                {
+                    Plugin.LogSource?.LogWarning($"QuickSell: queued trader sale failed: {ex.Message}");
+                }
+            }
         }
 
         /// <summary>
