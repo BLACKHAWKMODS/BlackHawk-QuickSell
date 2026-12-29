@@ -99,28 +99,10 @@ namespace QuickSell.Patches
 
         internal static IEftSession GetSession()
         {
-            var fromUi = ItemUiContext.Instance?.Session;
-            if (fromUi != null) return fromUi;
-
-            var app = ClientAppUtils.GetMainApp();
-            if (app == null) return null;
-
-            var mainMenu = Compat.Get<MainMenuShowOperation>(app, "mainMenuControllerClass");
-            return mainMenu == null ? null : Compat.Get<IEftSession>(mainMenu, "iEftSession");
-        }
-
-        private static MainMenuShowOperation GetMainMenu()
-        {
-            var app = ClientAppUtils.GetMainApp();
-            if (app == null)
-            {
-                Utils.SendError("TarkovApplication instance is null");
-                return null;
-            }
-
-            var mainMenu = Compat.Get<MainMenuShowOperation>(app, "mainMenuControllerClass");
-            if (mainMenu == null) Utils.SendError("MainMenuShowOperation is null");
-            return mainMenu;
+            // In SPT 5 the old TarkovApplication.MainMenuShowOperation field is no longer
+            // available. QuickSell actions run from the inventory UI, whose session is the
+            // supported live source. Menu warm-up has an inventory-screen fallback.
+            return ItemUiContext.Instance?.Session;
         }
 
         internal static void AddQuickSellEntries(
@@ -131,7 +113,9 @@ namespace QuickSell.Patches
             if (item == null) return;
             if (ModEnvironment.IsInRaid) return;
 
-            var itemContext = Compat.Get<ItemContext>(contextInteractions as BaseItemContextInteractions, "ItemContext");
+            // ItemContext is now exposed by ItemUiContext.CurrentItemContext in SPT 5;
+            // the former private field on InventoryItemContextInteractions no longer exists.
+            var itemContext = ItemUiContext.Instance?.CurrentItemContext;
             if (itemContext == null || itemContext.ViewType != EItemViewType.Inventory) return;
 
             if (Singleton<MenuUI>.Instantiated &&
@@ -177,9 +161,16 @@ namespace QuickSell.Patches
                     return;
                 }
 
-                // Assortments are loaded ONCE for the whole operation. The old code ran a trader
-                // health check inside the per-item loop, so a 30-item sale repeated it 30 times.
+                // Assortments are loaded ONCE for the whole operation. SPT 5 refreshes them
+                // asynchronously; defer this sale until the trader price data is actually ready
+                // instead of treating a temporary null price as "nobody buys this item".
                 TraderService.EnsureAllAssortments(session);
+                if (TraderService.QueueUntilAssortmentsReady(session, item, () =>
+                    {
+                        if (item != null && SellLocation.IsSellable(item))
+                            SellToTraders(item);
+                    }))
+                    return;
 
                 var items = GetItemsToSell(item);
 
@@ -282,11 +273,12 @@ namespace QuickSell.Patches
                 var session = GetSession();
                 if (session == null) return;
 
-                var mainMenu = GetMainMenu();
-                if (mainMenu == null) return;
-
-                var inventoryController = mainMenu.InventoryController;
-                if (inventoryController == null || inventoryController is not ItemController traderController)
+                // The old MainMenuShowOperation lookup was removed in SPT 5. The item already
+                // exposes its owning inventory controller, and the stash grid comes from the live
+                // profile inventory.
+                var inventoryController = item?.Owner?.TryCast<ItemController>();
+                var stash = session.Profile?.Inventory?.Stash;
+                if (inventoryController == null || stash?.Grids == null || stash.Grids.Count == 0)
                 {
                     Utils.SendError("Could not load inventory");
                     return;
@@ -300,7 +292,7 @@ namespace QuickSell.Patches
                 }
 
                 var helper = new RagfairNewOfferContext(
-                    inventoryController.Inventory.Stash.Grids[0], traderController, ragFair);
+                    stash.Grids[0], inventoryController, ragFair);
                 var items = GetItemsToSell(item);
                 var validItems = items.Where(i => helper.HighlightedAtRagfair(i)).ToList();
 
