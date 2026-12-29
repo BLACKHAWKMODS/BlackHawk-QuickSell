@@ -94,7 +94,10 @@ namespace QuickSell.Patches
                 var field = (preferredName == null ? null : fields.FirstOrDefault(x => x.Name == preferredName))
                     ?? fields.FirstOrDefault();
                 if (field != null)
-                    return field.GetValue(instance) as T;
+                {
+                    try { return field.GetValue(instance) as T; }
+                    catch { }
+                }
 
                 var properties = type.GetProperties(Flags | BindingFlags.DeclaredOnly)
                     .Where(property => property.GetIndexParameters().Length == 0 &&
@@ -104,7 +107,10 @@ namespace QuickSell.Patches
                 var property = (preferredName == null ? null : properties.FirstOrDefault(x => x.Name == preferredName))
                     ?? properties.FirstOrDefault();
                 if (property != null)
-                    return property.GetValue(instance) as T;
+                {
+                    try { return property.GetValue(instance) as T; }
+                    catch { }
+                }
             }
 
             return null;
