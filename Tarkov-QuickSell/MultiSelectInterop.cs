@@ -7,7 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading.Tasks;
+using Il2CppSystem.Threading.Tasks;
 
 /*
 UI Fixes Multi-Select InterOp
@@ -39,12 +39,10 @@ namespace UIFixesInterop
     /// </summary>
     internal static class MultiSelect
     {
-        private static readonly Version RequiredVersion = new Version(2, 5);
+        private static readonly SemanticVersioning.Version RequiredVersion = new(7, 0, 0);
 
-        // UIFixes 6.0 (SPT 4.1) changed its plugin GUID from "Tyfon.UIFixes" to
-        // "com.tyfon.uifixes". The assembly name (Tyfon.UIFixes.dll) did not change.
-        // Both GUIDs are checked so this works against 4.1 and older builds alike.
-        private static readonly string[] PluginIds = { "com.tyfon.uifixes", "Tyfon.UIFixes" };
+        // UI Fixes 7.x (SPT 5) uses the current GUID. Its assembly name remains Tyfon.UIFixes.
+        private const string PluginId = "com.tyfon.uifixes";
 
         private static bool? UIFixesLoaded;
 
@@ -130,22 +128,18 @@ namespace UIFixesInterop
         {
             if (UIFixesLoaded.HasValue) return UIFixesLoaded.Value;
 
-            var matchedPlugin = IL2CPPChainloader.Instance.Plugins
-                .FirstOrDefault(plugin => PluginIds.Contains(plugin.Key));
-            var pluginInfo = matchedPlugin.Value;
-            var matchedId = matchedPlugin.Key;
-
-            if (pluginInfo == null)
+            if (!IL2CPPChainloader.Instance.Plugins.TryGetValue(PluginId, out var pluginInfo) ||
+                pluginInfo == null)
             {
                 UIFixesLoaded = false;
                 QuickSell.Plugin.LogSource?.LogInfo(
-                    "QuickSell: UI Fixes not installed (looked for " + string.Join(" and ", PluginIds) +
+                    "QuickSell: UI Fixes not installed (looked for " + PluginId +
                     "). Multi-select integration is off.");
                 return false;
             }
 
             var version = pluginInfo.Metadata?.Version;
-            if (version < RequiredVersion)
+            if (version == null || version.CompareTo(RequiredVersion) < 0)
             {
                 UIFixesLoaded = false;
                 QuickSell.Plugin.LogSource?.LogWarning(
@@ -159,7 +153,7 @@ namespace UIFixesInterop
             {
                 UIFixesLoaded = false;
                 QuickSell.Plugin.LogSource?.LogError(
-                    "QuickSell: found UI Fixes " + version + " (" + matchedId + ") but could not load " +
+                    "QuickSell: found UI Fixes " + version + " (" + PluginId + ") but could not load " +
                     "UIFixes.MultiSelectController from Tyfon.UIFixes. The interop contract changed; " +
                     "multi-select is off.");
                 return false;
@@ -198,7 +192,7 @@ namespace UIFixesInterop
 
             UIFixesLoaded = true;
             QuickSell.Plugin.LogSource?.LogInfo(
-                $"QuickSell: UI Fixes {version} detected via '{matchedId}'; multi-select interop ready.");
+                $"QuickSell: UI Fixes {version} detected via '{PluginId}'; multi-select interop ready.");
             return true;
         }
     }
