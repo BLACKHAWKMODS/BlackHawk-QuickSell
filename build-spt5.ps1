@@ -100,5 +100,8 @@ catch {
     Write-Host ""
     Write-Host "BUILD FAILED" -ForegroundColor Red
     Write-Host $_.Exception.Message -ForegroundColor Red
-    exit 1
+}
+finally {
+    Write-Host ""
+    Read-Host "Press ENTER to close this window"
 }
