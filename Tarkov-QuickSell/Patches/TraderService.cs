@@ -203,6 +203,10 @@ namespace QuickSell.Patches
                 return;
             }
 
+            // The profile can replace Trader instances after a raid. Re-run the idempotent
+            // refresh setup here so a queued sale never mistakes a brand-new, not-yet-loaded
+            // trader object for a completed assortment.
+            EnsureAllAssortments(session);
             if (AssortmentsLoading(session)) return;
 
             var actions = PendingSales.Values.ToArray();
