@@ -114,8 +114,8 @@ namespace QuickSell.Patches
                 _mainThreadContext ??= SynchronizationContext.Current;
 
                 // Subscribe before starting refreshes, because an assortment can complete quickly.
-                // SPT 5 returns an IL2CPP Task<IResult>; we use the trader's loading/completion
-                // events instead of attempting to bridge it to System.Threading.Tasks.Task.
+                // SPT 5 returns an IL2CPP task; use the trader's loading/completion events
+                // instead of bridging it to a .NET task.
                 SubscribeTraderEvents(session);
                 TraderService.EnsureAllAssortments(session);
 
@@ -154,7 +154,6 @@ namespace QuickSell.Patches
                 _warmComplete = false;
                 _traderPriceDataReady = false;
                 _warmRequested = true;
-                _warmGeneration++;
                 TooltipPatch.Invalidate();
 
                 if (Plugin.DebugLogging)
