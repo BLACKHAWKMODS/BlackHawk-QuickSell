@@ -140,7 +140,7 @@ All client code is now packaged into `QuickSell.dll`.
 
 **Supported SPT:** 5.0.0 (EFT 1.3.5.1.48982). This build is not compatible with SPT 4.1.x.
 
-**Optional:** UI Fixes 6.0.0+ for multi-select selling.
+**Optional:** UI Fixes 7.0.0+ for multi-select selling (SPT 5.0 / IL2CPP).
 
 ### Server component
 
