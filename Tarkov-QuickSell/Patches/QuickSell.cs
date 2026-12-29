@@ -113,11 +113,8 @@ namespace QuickSell.Patches
             if (item == null) return;
             if (ModEnvironment.IsInRaid) return;
 
-            // ItemContext is now exposed by ItemUiContext.CurrentItemContext in SPT 5;
-            // the former private field on InventoryItemContextInteractions no longer exists.
-            var itemContext = ItemUiContext.Instance?.CurrentItemContext;
-            if (itemContext == null || itemContext.ViewType != EItemViewType.Inventory) return;
-
+            // The patched menu is already restricted to InventoryItemContextInteractions,
+            // so there is no need to depend on the removed private ItemContext field.
             if (Singleton<MenuUI>.Instantiated &&
                 Singleton<MenuUI>.Instance.HideoutAreaTransferItemsScreen != null &&
                 Singleton<MenuUI>.Instance.HideoutAreaTransferItemsScreen.isActiveAndEnabled) return;
