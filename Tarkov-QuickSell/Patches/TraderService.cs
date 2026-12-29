@@ -4,7 +4,6 @@ using EFT.Trading;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 
 namespace QuickSell.Patches
 {
@@ -40,17 +39,11 @@ namespace QuickSell.Patches
         private static readonly HashSet<Trader> AssortmentLoaded =
             new(ReferenceEqualityComparer<Trader>.Instance);
 
-        // Keep the actual refresh task so the hover precompute can wait for trader price data
-        // without polling every frame or starting duplicate assortment requests.
-        private static readonly Dictionary<Trader, Task> AssortmentTasks =
-            new(ReferenceEqualityComparer<Trader>.Instance);
-
         /// <summary>Clears the cached traders and their assortment state.</summary>
         public static void Reset()
         {
             _traders = null;
             AssortmentLoaded.Clear();
-            AssortmentTasks.Clear();
         }
 
         /// <summary>
@@ -95,7 +88,6 @@ namespace QuickSell.Patches
             // operation or uncached tooltip, never per frame, so the cost is not worth the risk of
             // holding a stale set.
             AssortmentLoaded.Clear();
-            AssortmentTasks.Clear();
 
             // Tooltips cache their finished text, and any built from the previous trader objects
             // hold prices that are now wrong.
@@ -115,70 +107,37 @@ namespace QuickSell.Patches
         }
 
         /// <summary>
-        /// Makes sure a trader's assortment is loaded before its prices are trusted.
-        ///
-        /// Tracked per trader object so repeated sells don't re-fetch, while a trader rebuilt
-        /// after a raid is correctly treated as needing a fresh assortment.
+        /// Starts each trader assortment refresh once. SPT 5 exposes this as an IL2CPP Task;
+        /// completion is observed through the trader's AssortmentLoading/AssortmentChanged signals.
         /// </summary>
         public static void EnsureAssortment(Trader trader)
         {
-            _ = EnsureAssortmentAsync(trader);
-        }
-
-        /// <summary>
-        /// Starts an assortment refresh once and returns the SAME task to every caller.
-        /// Hover precomputation uses this to wait for SupplyData without frame polling.
-        /// </summary>
-        public static Task EnsureAssortmentAsync(Trader trader)
-        {
-            if (trader == null) return Task.CompletedTask;
-            if (trader.Id == LightkeeperTraderId) return Task.CompletedTask;
-
-            if (AssortmentTasks.TryGetValue(trader, out var existing))
-                return existing ?? Task.CompletedTask;
-
-            if (!AssortmentLoaded.Add(trader))
-                return Task.CompletedTask;
+            if (trader == null || trader.Id == LightkeeperTraderId) return;
+            if (!AssortmentLoaded.Add(trader)) return;
 
             try
             {
-                Task task = trader.RefreshAssortment(false, true);
-                task ??= Task.CompletedTask;
-                AssortmentTasks[trader] = task;
-                return task;
+                // Keep the IL2CPP task inside the game runtime. The precompute waits for the
+                // corresponding trader events rather than trying to treat it as a .NET Task.
+                _ = trader.RefreshAssortment(false, true);
             }
             catch (Exception ex)
             {
                 Plugin.LogSource?.LogWarning(
                     $"QuickSell: failed to refresh assortment for trader {trader.Id}: {ex.Message}");
-                var completed = Task.CompletedTask;
-                AssortmentTasks[trader] = completed;
-                return completed;
             }
         }
 
         /// <summary>
-        /// Loads assortments for every trader once, ahead of a pricing pass.
-        ///
-        /// Called once per sell operation rather than once per item: with a 30-item multi-select
-        /// the old code re-ran its trader health check for every single item.
+        /// Starts loading assortments for every trader once.
         /// </summary>
         public static void EnsureAllAssortments(IEftSession session)
         {
-            _ = EnsureAllAssortmentsAsync(session);
-        }
-
-        /// <summary>Returns when all refreshes started by QuickSell have completed.</summary>
-        public static Task EnsureAllAssortmentsAsync(IEftSession session)
-        {
             var traders = GetTraders(session);
-            if (traders == null || traders.Length == 0) return Task.CompletedTask;
+            if (traders == null) return;
 
-            var tasks = new Task[traders.Length];
-            for (int i = 0; i < traders.Length; i++)
-                tasks[i] = EnsureAssortmentAsync(traders[i]);
-
-            return Task.WhenAll(tasks);
+            foreach (var trader in traders)
+                EnsureAssortment(trader);
         }
 
         /// <summary>
