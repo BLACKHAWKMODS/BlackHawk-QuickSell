@@ -3,6 +3,7 @@ using BepInEx.Unity.IL2CPP;
 using KeyboardShortcut = BepInEx.Unity.IL2CPP.Configuration.KeyboardShortcut;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using Il2CppInterop.Runtime.Injection;
 using System.Text.Json;
 using QuickSell.Patches;
 using System;
@@ -153,6 +154,16 @@ namespace QuickSell
             if (!DisableKeybinds) KeybindPatches.Enable();
 
             if (ShowPriceTooltips && ShowFleaPriceInTooltip) FleaPriceClient.FetchAsync();
+
+            // BepInEx 6 BasePlugin is not a MonoBehaviour, so Unity Update work must run
+            // on a separately injected component.
+            ClassInjector.RegisterTypeInIl2Cpp<QuickSellRunner>();
+            AddComponent<QuickSellRunner>();
+        }
+
+        // The build patcher injects the runtime safety checks into this method.
+        internal static void RunRuntimeChecks()
+        {
         }
 
         private void BindSellingSettings()
@@ -548,5 +559,21 @@ namespace QuickSell
             }
         }
 
+    }
+
+    /// <summary>
+    /// Unity frame driver for work that must wait until the game session exists.
+    /// BasePlugin itself does not receive Unity Update callbacks under BepInEx 6.
+    /// </summary>
+    internal sealed class QuickSellRunner : MonoBehaviour
+    {
+        public QuickSellRunner(IntPtr pointer) : base(pointer)
+        {
+        }
+
+        private void Update()
+        {
+            Plugin.RunRuntimeChecks();
+        }
     }
 }
