@@ -142,7 +142,8 @@ namespace QuickSell.Patches
 
             try
             {
-                var task = trader.RefreshAssortment(false, true) ?? Task.CompletedTask;
+                Task task = trader.RefreshAssortment(false, true);
+                task ??= Task.CompletedTask;
                 AssortmentTasks[trader] = task;
                 return task;
             }
