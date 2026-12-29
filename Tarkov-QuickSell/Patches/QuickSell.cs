@@ -1,11 +1,14 @@
 ﻿using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
+using EFT.InventoryLogic.Operations;
 using EFT.Trading;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using EFT.Utilities;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using SPTushonka.Reflection.Patching;
+using SPTushonka.Reflection.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -51,6 +54,15 @@ namespace QuickSell.Patches
         // wasteful; it never changes, so it is fetched once.
         private static Sprite _menuSprite;
         private static bool _menuSpriteFetched;
+        private static readonly List<object> RetainedCallbacks = new();
+
+        private static void RetainCallback(object callback)
+        {
+            if (callback == null) return;
+            RetainedCallbacks.Add(callback);
+            if (RetainedCallbacks.Count > 128)
+                RetainedCallbacks.RemoveAt(0);
+        }
 
         private static Sprite MenuSprite
         {
@@ -132,20 +144,21 @@ namespace QuickSell.Patches
 
             // Was .Dictionary_0 in 4.0. The public DynamicInteractions property is a read-only
             // IEnumerable, so the backing dictionary is needed in order to add entries.
-            var dynamicInteractions = Compat.GetOn<Dictionary<string, DynamicContextInteraction>>(
-                typeof(ContextInteractions<EItemInfoButton>), contextInteractions, "_dynamicInteractions");
-            if (dynamicInteractions is null) return;
+            var dynamicInteractions = contextInteractions._dynamicInteractions;
+            if (dynamicInteractions == null) return;
 
             if (Plugin.EnableQuickSellFlea)
             {
+                Il2CppSystem.Action fleaAction = () => SellToFlea(item);
                 dynamicInteractions["QuickSell (Flea)"] = new DynamicContextInteraction(
-                    "QuickSell (Flea)", "QuickSell (Flea)", () => SellToFlea(item), MenuSprite);
+                    "QuickSell (Flea)", "QuickSell (Flea)", fleaAction, MenuSprite, null, null);
             }
 
             if (Plugin.EnableQuickSellTraders)
             {
+                Il2CppSystem.Action traderAction = () => SellToTraders(item);
                 dynamicInteractions["QuickSell (Trader)"] = new DynamicContextInteraction(
-                    "QuickSell (Trader)", "QuickSell (Trader)", () => SellToTraders(item), MenuSprite);
+                    "QuickSell (Trader)", "QuickSell (Trader)", traderAction, MenuSprite, null, null);
             }
         }
 
@@ -233,11 +246,17 @@ namespace QuickSell.Patches
                     return;
                 }
 
-                interactions.ConfirmSell(
-                    trader.Id,
-                    [new TradingItemReference { Item = item, Count = item.StackObjectsCount }],
-                    price,
-                    new Callback(onResult));
+                var references = new Il2CppReferenceArray<TradingItemReference>(1);
+                references[0] = new TradingItemReference
+                {
+                    Item = item,
+                    Count = item.StackObjectsCount,
+                    SchemeId = 0
+                };
+
+                Callback nativeCallback = onResult;
+                RetainCallback(nativeCallback);
+                interactions.ConfirmSell(trader.Id, references, price, nativeCallback);
             }
             catch (Exception ex)
             {
@@ -278,7 +297,8 @@ namespace QuickSell.Patches
                     return;
                 }
 
-                var helper = new RagfairNewOfferContext(inventoryController.Inventory.Stash.Grids[0], traderController);
+                var helper = new RagfairNewOfferContext(
+                    inventoryController.Inventory.Stash.Grids[0], traderController, ragFair);
                 var items = GetItemsToSell(item);
                 var validItems = items.Where(i => helper.HighlightedAtRagfair(i)).ToList();
 
@@ -394,26 +414,99 @@ namespace QuickSell.Patches
             }
         }
 
-        private static void DoFleaOffer(Item item, IEftSession session, int price, Action<IResult> onResult)
+        private static void DoFleaOffer(Item item, IEftSession session, int price, Action<bool> onResult)
         {
+            ItemAddress parent = null;
+            ItemController itemController = null;
+            bool finished = false;
+
             try
             {
-                var requirements = new List<BarterTemplate>
+                if (item == null || session?.RagFair == null)
                 {
-                    new()
+                    onResult?.Invoke(false);
+                    return;
+                }
+
+                var ragFair = session.RagFair;
+                parent = item.Parent;
+                itemController = item.Owner?.TryCast<ItemController>();
+
+                if (parent == null || itemController == null || !ragFair.Available)
+                {
+                    onResult?.Invoke(false);
+                    return;
+                }
+
+                var requirement = new BarterTemplate
+                {
+                    _tpl = (string)CurrencyUtil.GetCurrencyId(ECurrencyType.RUB),
+                    count = price,
+                    onlyFunctional = true
+                };
+
+                parent.RaiseRemoveEvent(item, CommandStatus.Begin, itemController);
+
+                Il2CppSystem.Action nativeDone = null;
+                nativeDone = () =>
+                {
+                    if (finished) return;
+                    finished = true;
+
+                    bool sameAddress = false;
+                    try
                     {
-                        _tpl = (string)CurrencyUtil.GetCurrencyId(ECurrencyType.RUB),
-                        count = price,
-                        onlyFunctional = true
+                        var currentAddress = item != null ? item.CurrentAddress : null;
+                        sameAddress = currentAddress != null && parent != null &&
+                            parent.Equals(currentAddress);
+                    }
+                    catch (Exception ex)
+                    {
+                        Plugin.LogSource?.LogWarning($"QuickSell: could not verify flea transfer: {ex.Message}");
+                    }
+
+                    bool succeeded = !sameAddress;
+                    try
+                    {
+                        parent.RaiseRemoveEvent(
+                            item,
+                            succeeded ? CommandStatus.Succeed : CommandStatus.Failed,
+                            itemController);
+                    }
+                    catch (Exception ex)
+                    {
+                        Plugin.LogSource?.LogWarning($"QuickSell: flea transfer completion failed: {ex.Message}");
+                    }
+
+                    try { onResult?.Invoke(succeeded); }
+                    catch (Exception ex)
+                    {
+                        Plugin.LogSource?.LogWarning($"QuickSell: flea completion callback failed: {ex.Message}");
                     }
                 };
 
-                session.RagfairAddOffer(false, [item.Id], [.. requirements], new Callback(onResult));
+                RetainCallback(nativeDone);
+                var itemIds = new Il2CppStringArray(new[] { item.Id });
+                var requirements = new Il2CppReferenceArray<BarterTemplate>(new[] { requirement });
+                ragFair.AddOffer(false, itemIds, requirements, nativeDone);
             }
             catch (Exception ex)
             {
+                if (!finished)
+                {
+                    finished = true;
+                    try
+                    {
+                        if (parent != null && item != null && itemController != null)
+                            parent.RaiseRemoveEvent(item, CommandStatus.Failed, itemController);
+                    }
+                    catch { }
+
+                    try { onResult?.Invoke(false); } catch { }
+                }
+
                 Utils.SendError(ex.ToString());
-                Plugin.LogSource.LogWarning(ex.ToString());
+                Plugin.LogSource?.LogWarning(ex.ToString());
             }
         }
 
@@ -437,8 +530,11 @@ namespace QuickSell.Patches
             }
 
             public void OnResult(IResult result)
+                => OnResult(result != null && result.Succeed);
+
+            public void OnResult(bool succeeded)
             {
-                if (!_enabled || !result.Succeed) return;
+                if (!_enabled || !succeeded) return;
 
                 if (!_playPerItem)
                 {
