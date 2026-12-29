@@ -56,7 +56,7 @@ namespace QuickSell.Patches
 
         private static IEftSession _session;
         private static Trader[] _subscribedTraders = Array.Empty<Trader>();
-        private static readonly List<Action> TraderEventUnsubscribers = new();
+        private static readonly List<Il2CppSystem.Action> TraderEventUnsubscribers = new();
         private static bool _warming;
         private static bool _warmRequested;
         private static bool _warmComplete;
