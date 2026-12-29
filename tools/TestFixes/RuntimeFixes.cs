@@ -144,7 +144,7 @@ namespace QuickSell.TestFixes
 
                 // SPT 5 moved offer creation from the session to its RagFair instance.
                 // Patch RagFair.AddOffer so both the normal flea screen and QuickSell are covered.
-                var ragFair = GetValue(session, "RagFair");
+                var ragFair = GetMemberValue(session, "RagFair");
                 if (ragFair == null) return;
 
                 var targets = ragFair.GetType()
