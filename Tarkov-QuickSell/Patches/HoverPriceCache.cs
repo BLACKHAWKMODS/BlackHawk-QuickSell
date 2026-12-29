@@ -62,7 +62,6 @@ namespace QuickSell.Patches
         private static bool _traderPriceDataReady;
         private static bool _fleaRebuildRequested;
         private static bool _fleaRebuildQueued;
-        private static int _warmGeneration;
         private static SynchronizationContext _mainThreadContext;
         private static readonly object ReconcileLock = new();
         private static readonly HashSet<string> RebuildSelfIds = new(StringComparer.Ordinal);
@@ -81,7 +80,6 @@ namespace QuickSell.Patches
             _traderPriceDataReady = false;
             _fleaRebuildRequested = false;
             _warming = false;
-            _warmGeneration++;
             lock (ReconcileLock)
             {
                 _reconcileQueued = false;
@@ -142,28 +140,6 @@ namespace QuickSell.Patches
             }
         }
 
-        private static void PostTraderReady(IEftSession expectedSession, int generation)
-        {
-            void CompleteOnMainThread()
-            {
-                if (generation != _warmGeneration || !ReferenceEquals(_session, expectedSession)) return;
-                _traderPriceDataReady = true;
-                TryWarmNow("assortments-ready");
-            }
-
-            var context = _mainThreadContext;
-            if (context != null)
-            {
-                context.Post(_ => CompleteOnMainThread(), null);
-                return;
-            }
-
-            // This should not happen when called from InventoryScreen.Show, but never touch live
-            // EFT Item objects from a worker thread. A later inventory open will finish the warm.
-            if (Plugin.DebugLogging)
-                Plugin.DebugLog("PRECOMPUTE wait-complete but no main-thread context; deferred");
-        }
-
         private static void SubscribeTraderEvents(IEftSession session)
         {
             var traders = TraderService.GetTraders(session) ?? Array.Empty<Trader>();
@@ -218,8 +194,8 @@ namespace QuickSell.Patches
 
         private static void OnTraderLoadingChanged()
         {
-            // This event is raised when EFT STARTS an assortment/supply refresh. Completion is
-            // handled by the actual Task returned from RefreshAssortment, not by frame polling.
+            // This event is raised when EFT starts an assortment/supply refresh. The matching
+            // AssortmentChanged events signal completion; no per-frame task polling is required.
             if (_session == null) return;
             _traderPriceDataReady = false;
         }
