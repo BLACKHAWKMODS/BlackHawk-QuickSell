@@ -40,10 +40,16 @@ namespace QuickSell.Patches
         {
             if (item == null) return false;
 
-            // Never the stash container itself, whatever else is allowed.
-            if (item.Parent?.Container?.ParentItem?.TemplateId == StashTemplateId) return false;
+            // Never the stash container itself, whatever else is allowed. Check the item's own
+            // template: checking Parent.Container.ParentItem matches every item stored in the stash.
+            if (item.TemplateId == StashTemplateId) return false;
 
-            var slot = FindEquipmentSlot(item);
+            // Items being sold must still be attached to an inventory address. Some SPT 5 IL2CPP
+            // Parent getters throw for detached items rather than returning null.
+            var parent = GetParentAddress(item);
+            if (parent == null) return false;
+
+            var slot = FindEquipmentSlot(item, parent);
             return Decide(slot);
         }
 
@@ -73,16 +79,17 @@ namespace QuickSell.Patches
         /// Walks up the parent chain rather than checking the immediate parent, because an item can
         /// be nested - a round in a magazine, in a pouch, in a rig.
         /// </summary>
-        private static string FindEquipmentSlot(Item item)
+        private static string FindEquipmentSlot(Item item, ItemAddress firstAddress)
         {
             var current = item;
+            var currentAddress = firstAddress;
             var guard = 0;
 
             // A depth limit, because a malformed parent chain must not hang the game. Real nesting
             // never approaches this.
             while (current != null && guard++ < 32)
             {
-                if (current.Parent is SlotItemAddress slotAddress)
+                if (currentAddress is SlotItemAddress slotAddress)
                 {
                     var id = slotAddress.Slot?.ID;
 
@@ -91,13 +98,36 @@ namespace QuickSell.Patches
                     if (!string.IsNullOrEmpty(id)) return id;
                 }
 
-                var parentItem = current.Parent?.Container?.ParentItem;
+                Item parentItem;
+                try
+                {
+                    parentItem = currentAddress?.Container?.ParentItem;
+                }
+                catch
+                {
+                    return null;
+                }
+
                 if (parentItem == null || ReferenceEquals(parentItem, current)) break;
 
                 current = parentItem;
+                currentAddress = GetParentAddress(current);
+                if (currentAddress == null) break;
             }
 
             return null;
+        }
+
+        private static ItemAddress GetParentAddress(Item item)
+        {
+            try
+            {
+                return item?.Parent;
+            }
+            catch
+            {
+                return null;
+            }
         }
     }
 }
