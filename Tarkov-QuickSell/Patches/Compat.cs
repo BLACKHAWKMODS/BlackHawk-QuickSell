@@ -62,23 +62,52 @@ namespace QuickSell.Patches
             return found;
         }
 
-        /// <summary>Reads a field of type <typeparamref name="T"/> off an instance, or null.</summary>
+        /// <summary>
+        /// Reads a field or property assignable to <typeparamref name="T"/> from an instance.
+        /// Some SPT 5 members moved from private fields to properties, so both shapes are checked.
+        /// Missing optional members return null without logging an error on the per-frame keybind path.
+        /// </summary>
         public static T Get<T>(object instance, string preferredName = null) where T : class
         {
-            if (instance == null) return null;
-            var field = Field(instance.GetType(), typeof(T), preferredName);
-            return field?.GetValue(instance) as T;
+            return GetMember<T>(instance?.GetType(), instance, preferredName);
         }
 
         /// <summary>
-        /// Same as <see cref="Get{T}"/> but looks the field up on a fixed declaring type rather
-        /// than the runtime type. Use for generic types where the runtime type is constructed.
+        /// Same as <see cref="Get{T}"/> but searches a fixed declaring type rather than the runtime
+        /// type. Use for generic types where the runtime type is constructed.
         /// </summary>
         public static T GetOn<T>(Type owner, object instance, string preferredName = null) where T : class
         {
-            if (instance == null) return null;
-            var field = Field(owner, typeof(T), preferredName);
-            return field?.GetValue(instance) as T;
+            return GetMember<T>(owner, instance, preferredName);
+        }
+
+        private static T GetMember<T>(Type owner, object instance, string preferredName) where T : class
+        {
+            if (owner == null || instance == null) return null;
+
+            for (var type = owner; type != null; type = type.BaseType)
+            {
+                var fields = type.GetFields(Flags | BindingFlags.DeclaredOnly)
+                    .Where(field => typeof(T).IsAssignableFrom(field.FieldType))
+                    .ToArray();
+
+                var field = (preferredName == null ? null : fields.FirstOrDefault(x => x.Name == preferredName))
+                    ?? fields.FirstOrDefault();
+                if (field != null)
+                    return field.GetValue(instance) as T;
+
+                var properties = type.GetProperties(Flags | BindingFlags.DeclaredOnly)
+                    .Where(property => property.GetIndexParameters().Length == 0 &&
+                        typeof(T).IsAssignableFrom(property.PropertyType))
+                    .ToArray();
+
+                var property = (preferredName == null ? null : properties.FirstOrDefault(x => x.Name == preferredName))
+                    ?? properties.FirstOrDefault();
+                if (property != null)
+                    return property.GetValue(instance) as T;
+            }
+
+            return null;
         }
     }
 }
