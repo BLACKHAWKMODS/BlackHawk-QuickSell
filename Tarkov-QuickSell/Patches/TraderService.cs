@@ -249,7 +249,12 @@ namespace QuickSell.Patches
                 try
                 {
                     var offer = trader.GetUserItemPrice(item);
-                    if (offer == null || !offer.HasValue) continue;
+                    if (offer == null || !offer.HasValue)
+                    {
+                        if (Plugin.DebugLogging)
+                            Plugin.DebugLog($"TRADER no-offer trader={trader.LocalizedName} item={item.StringTemplateId}");
+                        continue;
+                    }
 
                     var itemPrice = offer.Value;
                     if (itemPrice.Amount <= 0 ||
@@ -274,6 +279,9 @@ namespace QuickSell.Patches
                         bestTrader = trader;
                         bestPrice = itemPrice.Amount;
                         bestRoubles = comparablePrice;
+
+                        if (Plugin.DebugLogging)
+                            Plugin.DebugLog($"TRADER candidate trader={trader.LocalizedName} amount={itemPrice.Amount} currency={currencyId} roubles={comparablePrice:0}");
                     }
                 }
                 catch (Exception ex)
