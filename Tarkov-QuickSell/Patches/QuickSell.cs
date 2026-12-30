@@ -212,7 +212,7 @@ namespace QuickSell.Patches
                         }
 
                         foreach (var offer in offers)
-                            ExecuteTraderSale(offer.Item, offer.Trader, offer.Price, soundGate.OnResult);
+                            ExecuteTraderSale(session, offer.Item, offer.Trader, offer.Price, soundGate.OnResult);
                     },
                     "to the traders",
                     offers.Count,
