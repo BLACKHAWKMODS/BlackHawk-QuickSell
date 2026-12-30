@@ -182,6 +182,30 @@ namespace QuickSell.Patches
             _subscribedTraders = Array.Empty<Trader>();
         }
 
+        /// <summary>
+        /// Called by TraderService after SPT 5 supply data has been installed on the main thread.
+        /// The old AssortmentChanged event is not the completion signal for GetSupplyData.
+        /// </summary>
+        public static void OnTraderSupplyLoaded()
+        {
+            if (_session == null) return;
+
+            _traderPriceDataReady = !TraderService.AssortmentsLoading(_session);
+            _warmRequested = true;
+            if (_traderPriceDataReady)
+                TryWarmNow("trader-supply-loaded");
+        }
+
+        public static void OnTraderSupplyLoadFailed()
+        {
+            if (_session == null) return;
+
+            _traderPriceDataReady = !TraderService.AssortmentsLoading(_session);
+            _warmRequested = true;
+            if (_traderPriceDataReady)
+                TryWarmNow("trader-supply-load-failed");
+        }
+
         private static void OnTraderLoadingChanged()
         {
             // This event is raised when EFT starts an assortment/supply refresh. The matching
@@ -397,9 +421,7 @@ namespace QuickSell.Patches
             var trader = context?.Trader;
             if (trader == null || item == null) return 0;
 
-            // SPT 5 no longer exposes the old SupplyData field consistently. Use the same public
-            // price API as the actual QuickSell sale path so tooltip prices and sale decisions agree.
-            if (trader.AssortmentLoading)
+            if (trader._supplyData == null)
             {
                 complete = false;
                 return 0;
@@ -407,8 +429,30 @@ namespace QuickSell.Patches
 
             try
             {
-                var price = trader.GetUserItemPrice(item);
-                return price == null ? 0 : Math.Max(0, price.Value.Amount);
+                var offer = trader.GetUserItemPrice(item);
+                if (offer == null || !offer.HasValue) return 0;
+
+                var price = offer.Value;
+                if (price.Amount <= 0 ||
+                    price.CurrencyId == null ||
+                    !price.CurrencyId.HasValue)
+                    return 0;
+
+                // Tooltip prices are displayed in roubles. Convert Peacekeeper/other trader
+                // currencies using the same course used to compare trader offers for selling.
+                string currencyId = price.CurrencyId.Value.ToString();
+                if (currencyId == "5449016a4bdc2d6f028b456f")
+                    return price.Amount;
+
+                if (trader.CurrencyCourses != null &&
+                    trader.CurrencyCourses.TryGetValue(currencyId, out var rate) &&
+                    rate > 0d)
+                {
+                    double roubles = price.Amount * rate;
+                    return roubles >= int.MaxValue ? int.MaxValue : Math.Max(0, (int)Math.Floor(roubles));
+                }
+
+                return price.Amount;
             }
             catch
             {
