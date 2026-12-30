@@ -4,171 +4,166 @@ using EFT.Trading;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace QuickSell.Patches
 {
     /// <summary>
-    /// Owns the trader list and their assortments.
-    ///
-    /// This replaces the old TraderInventoryLoadingPatch, which hooked the Trader CONSTRUCTOR and
-    /// called RefreshAssortment on every trader the moment it was built. That meant a full
-    /// assortment fetch for every trader at startup whether or not the player ever sold anything,
-    /// and the resulting data stayed referenced for the whole session - carried through every raid.
-    ///
-    /// Here assortments load on first use instead. Nothing is fetched until a sell or a price
-    /// lookup actually needs it.
+    /// Loads SPT 5 trader supply data and selects the best available trader offer.
+    /// SPT 5 uses IEftSession.GetSupplyData; RefreshAssortment alone does not populate the
+    /// _supplyData used by Trader.GetUserItemPrice.
     /// </summary>
     internal static class TraderService
     {
-        // Lightkeeper is a special trader and must not be force-refreshed.
-        private const string LightkeeperTraderId = "638f541a29ffd1183d187f57";
+        private const string RoubleCurrencyId = "5449016a4bdc2d6f028b456f";
+        private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(10);
 
         private static Trader[] _traders;
+        private static readonly HashSet<IntPtr> SupplyLoading = new();
+        private static readonly Dictionary<IntPtr, DateTime> RetryAfter = new();
+
         private static IEftSession _pendingSaleSession;
         private static readonly Dictionary<string, Action> PendingSales = new(StringComparer.Ordinal);
 
-        /// <summary>
-        /// Which traders have had their assortment loaded.
-        ///
-        /// Keyed on the trader OBJECT, not its id. The game rebuilds its Trader objects after a
-        /// raid - that is why the original mod hooked the Trader constructor - and the new objects
-        /// reuse the same ids. Tracking by id meant a rebuilt trader looked "already loaded" and
-        /// never had its assortment fetched, so every price came back null.
-        ///
-        /// A reference-keyed set follows the objects instead: a rebuilt trader is a different
-        /// object, so it correctly counts as not loaded.
-        /// </summary>
-        private static readonly HashSet<Trader> AssortmentLoaded =
-            new(ReferenceEqualityComparer<Trader>.Instance);
-
-        /// <summary>Clears the cached traders and their assortment state.</summary>
         public static void Reset()
         {
             _traders = null;
-            AssortmentLoaded.Clear();
+            SupplyLoading.Clear();
+            RetryAfter.Clear();
             PendingSales.Clear();
             _pendingSaleSession = null;
         }
 
         /// <summary>
-        /// True when the cached array no longer matches what the session reports.
-        ///
-        /// After a raid the session hands back a fresh set of Trader objects while the cache still
-        /// holds the old, now-inert ones. Those return null from GetUserItemPrice for everything,
-        /// which is what produced "No items can be sold to traders" until the game was restarted.
-        ///
-        /// Comparing the first entry by reference is enough: the game replaces the whole set at
-        /// once, so one mismatch means all of them are stale. A count change catches a trader being
-        /// unlocked mid-session.
-        /// </summary>
-        private static bool CacheIsStale(IEftSession session)
-        {
-            if (_traders == null || _traders.Length == 0) return true;
-
-            var current = session.Traders;
-            if (current == null) return true;
-
-            var live = current.FirstOrDefault(t => !t.Settings.AvailableInRaid);
-            if (live == null) return true;
-
-            return !ReferenceEquals(live, _traders[0])
-                || current.Count(t => !t.Settings.AvailableInRaid) != _traders.Length;
-        }
-
-        /// <summary>
-        /// The sellable traders for the current session.
-        ///
-        /// Deliberately re-queried whenever the cache is empty rather than cached permanently: a
-        /// trader unlocked mid-session (a quest-gated modded trader, or Lightkeeper) would
-        /// otherwise not appear as a sell target until the game was restarted. Modded traders need
-        /// no special handling - whatever the server reports is used.
+        /// SPT 5 exposes which traders are actually unlocked through Trader.Info.Available.
+        /// AvailableInRaid is not the correct filter for a trader's menu price list.
         /// </summary>
         public static Trader[] GetTraders(IEftSession session)
         {
-            if (session == null) return _traders;
-            if (!CacheIsStale(session)) return _traders;
+            if (session?.Traders == null) return Array.Empty<Trader>();
 
-            // Rebuilding is a Where plus a ToArray over roughly ten traders. It runs once per sell
-            // operation or uncached tooltip, never per frame, so the cost is not worth the risk of
-            // holding a stale set.
-            AssortmentLoaded.Clear();
-
-            // Tooltips cache their finished text, and any built from the previous trader objects
-            // hold prices that are now wrong.
-            TooltipPatch.Invalidate();
-
-            _traders = session.Traders
-                .Where(trader => !trader.Settings.AvailableInRaid)
+            var current = session.Traders
+                .Where(trader => trader != null && trader.Info != null && trader.Info.Available)
                 .ToArray();
 
-            // Publish the names into the F12 menu so the blacklist box has a reference list to
-            // copy from. Traders do not exist when the plugin binds its settings, so this is the
-            // first point at which the list can be filled in - and modded traders appear here
-            // automatically, since nothing about the list is hardcoded.
-            Plugin.PublishTraderList(_traders.Select(t => t.LocalizedName));
+            bool same = _traders != null && _traders.Length == current.Length;
+            if (same)
+            {
+                for (int i = 0; i < current.Length; i++)
+                {
+                    if (_traders[i] == null || current[i] == null ||
+                        _traders[i].Pointer != current[i].Pointer)
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
 
+            if (same) return _traders;
+
+            _traders = current;
+
+            // SPT 5 can recreate the managed wrappers after a raid. Track native object pointers
+            // and discard load/retry state for traders that no longer belong to this session.
+            var livePointers = new HashSet<IntPtr>(current.Select(trader => trader.Pointer));
+            SupplyLoading.RemoveWhere(pointer => !livePointers.Contains(pointer));
+            foreach (var pointer in RetryAfter.Keys.Where(pointer => !livePointers.Contains(pointer)).ToList())
+                RetryAfter.Remove(pointer);
+
+            TooltipPatch.Invalidate();
+            Plugin.PublishTraderList(_traders.Select(trader => trader.LocalizedName));
             return _traders;
         }
 
         /// <summary>
-        /// Starts each trader assortment refresh once. SPT 5 exposes this as an IL2CPP Task;
-        /// completion is observed through the trader's AssortmentLoading/AssortmentChanged signals.
+        /// Starts a real SPT 5 supply-data request for each unlocked trader that does not yet
+        /// have the price table required by GetUserItemPrice.
         /// </summary>
-        public static void EnsureAssortment(Trader trader)
+        public static void EnsureAssortment(IEftSession session, Trader trader)
         {
-            if (trader == null || trader.Id == LightkeeperTraderId) return;
-            if (!AssortmentLoaded.Add(trader)) return;
+            if (session == null || trader == null || trader.Info == null || !trader.Info.Available)
+                return;
 
+            if (trader._supplyData != null) return;
+
+            IntPtr pointer = trader.Pointer;
+            if (SupplyLoading.Contains(pointer)) return;
+            if (RetryAfter.TryGetValue(pointer, out var retryAt) && DateTime.UtcNow < retryAt)
+                return;
+
+            SupplyLoading.Add(pointer);
+            _ = FetchSupplyData(session, trader, pointer);
+        }
+
+        private static async Task FetchSupplyData(IEftSession session, Trader trader, IntPtr pointer)
+        {
             try
             {
-                // Keep the IL2CPP task inside the game runtime. The precompute waits for the
-                // corresponding trader events rather than trying to treat it as a .NET Task.
-                _ = trader.RefreshAssortment(false, true);
+                // SPT 5 returns an IL2CPP Task. Poll it on the Unity runner, then marshal the
+                // assignment back to the main thread because trader objects are IL2CPP objects.
+                var result = await MainThread.Await(session.GetSupplyData(trader.Id)).ConfigureAwait(false);
+
+                MainThread.Post(() =>
+                {
+                    SupplyLoading.Remove(pointer);
+
+                    if (result != null && result.Succeed && result.Value != null)
+                    {
+                        if (trader._supplyData == null)
+                            trader._supplyData = result.Value;
+
+                        RetryAfter.Remove(pointer);
+                        TooltipPatch.Invalidate();
+                        HoverPriceCache.OnTraderSupplyLoaded();
+
+                        if (Plugin.DebugLogging)
+                            Plugin.DebugLog($"TRADER supply loaded name={trader.LocalizedName} id={trader.Id}");
+                    }
+                    else
+                    {
+                        RetryAfter[pointer] = DateTime.UtcNow + RetryDelay;
+                        Plugin.LogSource?.LogWarning(
+                            $"QuickSell: SPT returned no supply data for trader {trader.Id}; retrying in {RetryDelay.TotalSeconds:0}s.");
+                        HoverPriceCache.OnTraderSupplyLoadFailed();
+                    }
+                });
             }
             catch (Exception ex)
             {
-                Plugin.LogSource?.LogWarning(
-                    $"QuickSell: failed to refresh assortment for trader {trader.Id}: {ex.Message}");
+                MainThread.Post(() =>
+                {
+                    SupplyLoading.Remove(pointer);
+                    RetryAfter[pointer] = DateTime.UtcNow + RetryDelay;
+                    Plugin.LogSource?.LogWarning(
+                        $"QuickSell: failed to load supply data for trader {trader.Id}: {ex.Message}");
+                    HoverPriceCache.OnTraderSupplyLoadFailed();
+                });
             }
         }
 
-        /// <summary>
-        /// Starts loading assortments for every trader once.
-        /// </summary>
         public static void EnsureAllAssortments(IEftSession session)
         {
             var traders = GetTraders(session);
-            if (traders == null) return;
-
             foreach (var trader in traders)
-                EnsureAssortment(trader);
+                EnsureAssortment(session, trader);
         }
 
         /// <summary>
-        /// True while any trader is still fetching its assortment.
-        ///
-        /// RefreshAssortment goes to the server, so there is a window where prices are asked for
-        /// before the data exists and every trader answers null. During that window a "nobody buys
-        /// this" result is not trustworthy, and the tooltip uses this to avoid caching it.
+        /// True while one or more trader supply-data requests are still in flight.
+        /// A failed request is not treated as an endless load; its retry is rate-limited.
         /// </summary>
         public static bool AssortmentsLoading(IEftSession session)
         {
-            var traders = GetTraders(session);
-            if (traders == null) return false;
-
-            foreach (var trader in traders)
+            foreach (var trader in GetTraders(session))
             {
-                if (trader.AssortmentLoading) return true;
+                if (trader != null && trader._supplyData == null && SupplyLoading.Contains(trader.Pointer))
+                    return true;
             }
 
             return false;
         }
 
-        /// <summary>
-        /// Queues a trader sale while SPT 5 is fetching trader assortments. The Unity runner calls
-        /// ProcessPendingSales each frame, but only does work while a sale is waiting.
-        /// Returns true when the caller should stop and let the queued callback retry the sale.
-        /// </summary>
         public static bool QueueUntilAssortmentsReady(IEftSession session, Item item, Action action)
         {
             if (session == null || item == null || action == null || !AssortmentsLoading(session))
@@ -190,7 +185,7 @@ namespace QuickSell.Patches
             return true;
         }
 
-        /// <summary>Runs queued sales once all trader assortments have finished loading.</summary>
+        /// <summary>Resumes queued sales once all in-flight supply requests have completed.</summary>
         public static void ProcessPendingSales()
         {
             if (PendingSales.Count == 0) return;
@@ -203,9 +198,6 @@ namespace QuickSell.Patches
                 return;
             }
 
-            // The profile can replace Trader instances after a raid. Re-run the idempotent
-            // refresh setup here so a queued sale never mistakes a brand-new, not-yet-loaded
-            // trader object for a completed assortment.
             EnsureAllAssortments(session);
             if (AssortmentsLoading(session)) return;
 
@@ -224,56 +216,67 @@ namespace QuickSell.Patches
         }
 
         /// <summary>
-        /// Finds the trader paying the most for an item, or null if nobody buys it.
-        ///
-        /// Returns the price alongside the trader so callers don't have to ask again. The old code
-        /// called this once to build the confirmation total and then AGAIN inside the sell itself,
-        /// doubling a full trader sweep for every item in a bulk sale.
+        /// Finds the highest-paying unlocked trader. SPT 5's ItemPrice includes its own currency;
+        /// convert only for comparison, but return the exact amount in that trader's currency for
+        /// IEftSession.ConfirmSell.
         /// </summary>
         public static bool TryGetBestOffer(Item item, IEftSession session, out Trader bestTrader, out int bestPrice)
         {
             bestTrader = null;
             bestPrice = 0;
 
+            if (item == null || session == null) return false;
+
             var traders = GetTraders(session);
-            if (traders == null)
-            {
-                Utils.SendError("Traders could not be loaded. Cannot sell.");
+            if (traders.Length == 0)
                 return false;
-            }
+
+            double bestRoubles = 0d;
 
             foreach (var trader in traders)
             {
-                // Matches on display name or id, so non-English clients (where LocalizedName is
-                // translated) still have a way to blacklist reliably.
-                if (Plugin.IsBlacklisted(trader.LocalizedName, trader.Id)) continue;
+                if (trader == null || trader._supplyData == null ||
+                    Plugin.IsBlacklisted(trader.LocalizedName, trader.Id))
+                    continue;
 
-                var price = trader.GetUserItemPrice(item);
-                if (price == null) continue;
-
-                if (bestTrader == null || price.Value.Amount > bestPrice)
+                try
                 {
-                    bestTrader = trader;
-                    bestPrice = price.Value.Amount;
+                    var offer = trader.GetUserItemPrice(item);
+                    if (offer == null || !offer.HasValue) continue;
+
+                    var itemPrice = offer.Value;
+                    if (itemPrice.Amount <= 0 ||
+                        itemPrice.CurrencyId == null ||
+                        !itemPrice.CurrencyId.HasValue)
+                        continue;
+
+                    string currencyId = itemPrice.CurrencyId.Value.ToString();
+                    double currencyRate = 1d;
+
+                    if (currencyId != RoubleCurrencyId &&
+                        trader.CurrencyCourses != null &&
+                        trader.CurrencyCourses.TryGetValue(currencyId, out var rate) &&
+                        rate > 0d)
+                    {
+                        currencyRate = rate;
+                    }
+
+                    double comparablePrice = itemPrice.Amount * currencyRate;
+                    if (bestTrader == null || comparablePrice > bestRoubles)
+                    {
+                        bestTrader = trader;
+                        bestPrice = itemPrice.Amount;
+                        bestRoubles = comparablePrice;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (Plugin.DebugLogging)
+                        Plugin.DebugLog($"TRADER price failed name={trader.LocalizedName} item={item.Id}: {ex.Message}");
                 }
             }
 
             return bestTrader != null;
         }
-    }
-
-    /// <summary>
-    /// Compares by object identity rather than by Equals.
-    ///
-    /// .NET provides a non-generic ReferenceEqualityComparer, but only from .NET 5 onwards - this
-    /// plugin targets netstandard2.1, so it is supplied here.
-    /// </summary>
-    internal sealed class ReferenceEqualityComparer<T> : IEqualityComparer<T> where T : class
-    {
-        public static readonly ReferenceEqualityComparer<T> Instance = new();
-
-        public bool Equals(T x, T y) => ReferenceEquals(x, y);
-
-        public int GetHashCode(T obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
     }
 }
