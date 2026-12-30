@@ -165,6 +165,9 @@ namespace QuickSell
         // also uses this once-per-frame hook to resume trader sales after async assortments load.
         internal static void RunRuntimeChecks()
         {
+            // Complete IL2CPP trader supply requests and marshal their results back to Unity's
+            // main thread before resuming any queued sale.
+            MainThread.Pump();
             TraderService.ProcessPendingSales();
         }
 
