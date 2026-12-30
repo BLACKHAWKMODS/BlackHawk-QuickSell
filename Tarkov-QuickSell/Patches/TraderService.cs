@@ -46,6 +46,13 @@ namespace QuickSell.Patches
                 .Where(trader => trader != null && trader.Info != null && trader.Info.Available)
                 .ToArray();
 
+            // Do not permanently cache the startup window before traders have been populated.
+            if (current.Length == 0)
+            {
+                _traders = current;
+                return _traders;
+            }
+
             bool same = _traders != null && _traders.Length == current.Length;
             if (same)
             {
