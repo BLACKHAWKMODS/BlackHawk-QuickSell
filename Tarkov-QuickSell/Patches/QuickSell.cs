@@ -99,10 +99,12 @@ namespace QuickSell.Patches
 
         internal static IEftSession GetSession()
         {
-            // In SPT 5 the old TarkovApplication.MainMenuShowOperation field is no longer
-            // available. QuickSell actions run from the inventory UI, whose session is the
-            // supported live source. Menu warm-up has an inventory-screen fallback.
-            return ItemUiContext.Instance?.Session;
+            // Prefer the live inventory context, then fall back to SPT 5's backend-session
+            // accessor. The old MainMenuShowOperation reflection path was removed in SPT 5.
+            var fromUi = ItemUiContext.Instance?.Session;
+            if (fromUi != null) return fromUi;
+
+            return Singleton<ClientApplication<IEftSession>>.Instance?.GetClientBackEndSession();
         }
 
         internal static void AddQuickSellEntries(
@@ -204,7 +206,7 @@ namespace QuickSell.Patches
                             MultiSelect.Apply(selected =>
                             {
                                 if (selected != null && byId.TryGetValue(selected.Id, out var offer))
-                                    ExecuteTraderSale(offer.Item, offer.Trader, offer.Price, soundGate.OnResult);
+                                    ExecuteTraderSale(session, offer.Item, offer.Trader, offer.Price, soundGate.OnResult);
                             }, ItemUiContext.Instance);
                             return;
                         }
@@ -224,18 +226,18 @@ namespace QuickSell.Patches
         }
 
         /// <summary>Sells one item to an already-chosen trader at an already-known price.</summary>
-        private static void ExecuteTraderSale(Item item, Trader trader, int price, Action<IResult> onResult)
+        private static void ExecuteTraderSale(IEftSession session, Item item, Trader trader, int price, Action<IResult> onResult)
         {
             try
             {
-                // Was trader.ITraderInteractions in 4.0; now a private field.
-                var interactions = Compat.Get<ITradingSession>(trader, "_trading");
-                if (interactions is null)
+                if (session == null || item == null || trader == null)
                 {
-                    Utils.SendError("Failed to get trader interactions");
+                    Utils.SendError("Trader sale session or item is no longer available");
                     return;
                 }
 
+                // SPT 5 moved the sell operation onto IEftSession. The old private
+                // Trader._trading / ITradingSession field path is not the supported API.
                 var references = new Il2CppReferenceArray<TradingItemReference>(1);
                 references[0] = new TradingItemReference
                 {
@@ -244,9 +246,29 @@ namespace QuickSell.Patches
                     SchemeId = 0
                 };
 
-                Callback nativeCallback = onResult;
+                Action<IResult> callbackManaged = result =>
+                {
+                    try
+                    {
+                        if (result != null && result.Succeed)
+                            trader.Info?.SetSoldToTraderItem(item.StringTemplateId, item.StackObjectsCount);
+                    }
+                    catch (Exception ex)
+                    {
+                        Plugin.LogSource?.LogWarning($"QuickSell: could not update trader sold-item history: {ex.Message}");
+                    }
+
+                    try { onResult?.Invoke(result); }
+                    catch (Exception ex)
+                    {
+                        Plugin.LogSource?.LogWarning($"QuickSell: trader sale callback failed: {ex.Message}");
+                    }
+                };
+
+                Callback nativeCallback = callbackManaged;
+                RetainCallback(callbackManaged);
                 RetainCallback(nativeCallback);
-                interactions.ConfirmSell(trader.Id, references, price, nativeCallback);
+                session.ConfirmSell(trader.Id, references, price, nativeCallback);
             }
             catch (Exception ex)
             {
