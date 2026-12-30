@@ -39,10 +39,9 @@ internal static class Program
         PatchTooltipGuard(module, ImportHelper("ShouldSkipTooltip"), ImportHelper("InvalidateTooltipIfContentsChanged"));
         PatchFleaSaleToggle(module, ImportHelper("AllowFleaSales"), ImportHelper("ShouldShowFleaEntry"));
         PatchRefreshHotkey(module, ImportHelper("TryRefreshFleaPricesHotkey"));
-        // Sell the assembled root as one item, but quote the components it contains.
-        // The tooltip cache is invalidated when children change, so a stripped gun
-        // cannot keep the earlier assembled-gun quote.
-        PatchTraderOffer(module, ImportHelper("GetBestTraderOffer"));
+        // Keep TraderService.TryGetBestOffer intact: SPT 5 uses Trader.ItemPrice (including
+        // currency metadata) and IEftSession.ConfirmSell. The old reflection bridge discarded
+        // currency information and no longer matches the SPT 5 nullable ItemPrice shape.
         PatchGlobalFleaBlockInstaller(module, ImportHelper("EnsureGlobalFleaBlockInstalled"));
         PatchFleaComposite(module, "QuickSell.Patches.ContextMenuPatch", "ShowFleaConfirmation", ImportHelper("GetCompositeFleaPrice"), itemIsArgument: false);
         // Tooltip pricing now reads HoverPriceCache, which already contains the full tree total.
